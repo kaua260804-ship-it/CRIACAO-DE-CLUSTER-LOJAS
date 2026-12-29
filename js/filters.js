@@ -1,94 +1,264 @@
 // Estado dos filtros + mapa de clusters (N clusters por produto, separados por vírgula).
-// Filtros DINÂMICOS: as opções de cada dropdown dependem dos demais filtros ativos.
+// Filtros DINÂMICOS e MÚLTIPLA ESCOLHA: as opções de cada dropdown dependem dos demais filtros ativos.
 import { listasParaFiltro, getEstado } from "./data.js";
 
 const STORAGE_KEY = "consultaClusters.filtros.v1";
 const TIPOS_CLUSTER = ["EMPORIO G", "EMPORIO M", "EMPORIO P", "MERCEARIA M", "MERCEARIA P"];
 const OPCOES_STATUS = ["COM VENDA", "SEM VENDA"];
+const OPCOES_ESTOQUE = ["COM ESTOQUE", "SEM ESTOQUE"];
 
 const estado = {
   texto: "",
-  categoria: "",
-  grupo: "",
-  subgrupo: "",
-  status: "TODOS",
-  cluster: "TODOS",
+  categoria: [],
+  grupo: [],
+  subgrupo: [],
+  status: [],
+  estoque: [],
+  cluster: [],
 };
 
 let onChange = () => {};
+const multiSelects = new Map();
+
+function normalizarArrayFiltro(v) {
+  if (Array.isArray(v)) return v.map(x => String(x).trim()).filter(Boolean);
+  if (typeof v === "string") {
+    const s = v.trim();
+    if (!s || s === "TODOS" || s === "TODAS") return [];
+    return [s];
+  }
+  return [];
+}
+
+function escapeHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, m => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[m]));
+}
+
+/* ---------------- Componente MultiSelect ---------------- */
+
+function criarMultiSelect({ key, containerId, btnId, placeholder, searchable = false }) {
+  const root = document.getElementById(containerId);
+  if (!root) return null;
+
+  root.innerHTML = `
+    <button id="${btnId}" type="button" class="ms__trigger" aria-haspopup="listbox" aria-expanded="false">
+      <span class="ms__label">${escapeHtml(placeholder)}</span>
+      <span class="ms__arrow" aria-hidden="true">▾</span>
+    </button>
+    <div class="ms__dropdown" hidden>
+      ${searchable ? `<input type="search" class="ms__search" placeholder="Filtrar opções..." autocomplete="off" />` : ""}
+      <div class="ms__actions">
+        <span class="ms__count">0 selecionado(s)</span>
+        <button type="button" class="ms__clear">Limpar</button>
+      </div>
+      <div class="ms__list" role="listbox" aria-multiselectable="true"></div>
+    </div>
+  `;
+
+  const trigger = root.querySelector(".ms__trigger");
+  const labelEl = root.querySelector(".ms__label");
+  const dropdown = root.querySelector(".ms__dropdown");
+  const searchInput = root.querySelector(".ms__search");
+  const countEl = root.querySelector(".ms__count");
+  const clearBtn = root.querySelector(".ms__clear");
+  const listEl = root.querySelector(".ms__list");
+
+  let opcoesAtuais = [];
+  let filtroTexto = "";
+
+  function atualizarLabel() {
+    const sel = estado[key];
+    if (sel.length === 0) {
+      labelEl.textContent = placeholder;
+      labelEl.classList.remove("ms__label--active");
+    } else if (sel.length === 1) {
+      labelEl.textContent = sel[0];
+      labelEl.classList.add("ms__label--active");
+    } else {
+      labelEl.textContent = `${sel.length} selecionados`;
+      labelEl.classList.add("ms__label--active");
+    }
+    countEl.textContent = `${sel.length} selecionado(s)`;
+    clearBtn.style.visibility = sel.length > 0 ? "visible" : "hidden";
+  }
+
+  function renderLista() {
+    const selSet = new Set(estado[key]);
+    const q = filtroTexto.trim().toLowerCase();
+    const visiveis = q ? opcoesAtuais.filter(o => o.toLowerCase().includes(q)) : opcoesAtuais;
+
+    if (visiveis.length === 0) {
+      listEl.innerHTML = `<div class="ms__empty">Nenhuma opção</div>`;
+      return;
+    }
+
+    listEl.innerHTML = "";
+    for (const op of visiveis) {
+      const label = document.createElement("label");
+      label.className = "ms__option";
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.value = op;
+      chk.checked = selSet.has(op);
+      chk.addEventListener("change", () => {
+        const atual = new Set(estado[key]);
+        if (chk.checked) atual.add(op);
+        else atual.delete(op);
+        estado[key] = opcoesAtuais.filter(o => atual.has(o));
+        atualizarLabel();
+        sincronizarOpcoes();
+        persistir();
+        onChange();
+      });
+      const span = document.createElement("span");
+      span.textContent = op;
+      label.appendChild(chk);
+      label.appendChild(span);
+      listEl.appendChild(label);
+    }
+  }
+
+  function abrir() {
+    fecharTodosMultiSelects(key);
+    dropdown.hidden = false;
+    root.classList.add("is-open");
+    trigger.setAttribute("aria-expanded", "true");
+    if (searchInput) {
+      filtroTexto = "";
+      searchInput.value = "";
+      renderLista();
+      setTimeout(() => searchInput.focus(), 10);
+    }
+  }
+
+  function fechar() {
+    dropdown.hidden = true;
+    root.classList.remove("is-open");
+    trigger.setAttribute("aria-expanded", "false");
+  }
+
+  trigger.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (dropdown.hidden) abrir();
+    else fechar();
+  });
+
+  dropdown.addEventListener("click", (e) => e.stopPropagation());
+
+  if (searchInput) {
+    searchInput.addEventListener("input", () => {
+      filtroTexto = searchInput.value;
+      renderLista();
+    });
+  }
+
+  clearBtn.addEventListener("click", () => {
+    if (estado[key].length === 0) return;
+    estado[key] = [];
+    atualizarLabel();
+    renderLista();
+    sincronizarOpcoes();
+    persistir();
+    onChange();
+  });
+
+  const api = {
+    setOptions(novasOpcoes) {
+      const mudou = novasOpcoes.length !== opcoesAtuais.length ||
+        novasOpcoes.some((v, i) => v !== opcoesAtuais[i]);
+      opcoesAtuais = novasOpcoes.slice();
+      atualizarLabel();
+      if (mudou || dropdown.hidden) renderLista();
+    },
+    syncChecked() {
+      atualizarLabel();
+      renderLista();
+    },
+    fechar,
+  };
+
+  multiSelects.set(key, api);
+  return api;
+}
+
+function fecharTodosMultiSelects(excetoKey = null) {
+  for (const [k, ms] of multiSelects) {
+    if (k !== excetoKey) ms.fechar();
+  }
+}
+
+/* ---------------- Inicialização ---------------- */
 
 export function inicializarFiltros(handler) {
   onChange = handler;
 
   try {
     const salvo = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-    if (salvo && typeof salvo === "object") Object.assign(estado, salvo);
+    if (salvo && typeof salvo === "object") {
+      estado.texto = typeof salvo.texto === "string" ? salvo.texto : "";
+      estado.categoria = normalizarArrayFiltro(salvo.categoria);
+      estado.grupo = normalizarArrayFiltro(salvo.grupo);
+      estado.subgrupo = normalizarArrayFiltro(salvo.subgrupo);
+      estado.status = normalizarArrayFiltro(salvo.status);
+      estado.estoque = normalizarArrayFiltro(salvo.estoque);
+      estado.cluster = normalizarArrayFiltro(salvo.cluster);
+    }
   } catch (_) { /* ignore */ }
 
+  criarMultiSelect({ key: "categoria", containerId: "fCategoria", btnId: "fCategoriaBtn", placeholder: "TODAS", searchable: true });
+  criarMultiSelect({ key: "grupo", containerId: "fGrupo", btnId: "fGrupoBtn", placeholder: "TODOS", searchable: true });
+  criarMultiSelect({ key: "subgrupo", containerId: "fSubgrupo", btnId: "fSubgrupoBtn", placeholder: "TODOS", searchable: true });
+  criarMultiSelect({ key: "status", containerId: "fStatus", btnId: "fStatusBtn", placeholder: "TODOS" });
+  criarMultiSelect({ key: "estoque", containerId: "fEstoque", btnId: "fEstoqueBtn", placeholder: "TODOS" });
+  criarMultiSelect({ key: "cluster", containerId: "fCluster", btnId: "fClusterBtn", placeholder: "TODOS" });
+
   repopularTodos();
+  sincronizarOpcoes();
 
   document.getElementById("fSearch").value = estado.texto;
-  document.getElementById("fCategoria").value = estado.categoria;
-  document.getElementById("fGrupo").value = estado.grupo;
-  document.getElementById("fSubgrupo").value = estado.subgrupo;
-  document.getElementById("fStatus").value = estado.status;
-  document.getElementById("fCluster").value = estado.cluster;
-
   document.getElementById("fSearch").addEventListener("input", e => {
     estado.texto = e.target.value;
     sincronizarOpcoes(); persistir(); onChange();
   });
-  document.getElementById("fCategoria").addEventListener("change", e => {
-    estado.categoria = e.target.value;
-    sincronizarOpcoes(); persistir(); onChange();
-  });
-  document.getElementById("fGrupo").addEventListener("change", e => {
-    estado.grupo = e.target.value;
-    sincronizarOpcoes(); persistir(); onChange();
-  });
-  document.getElementById("fSubgrupo").addEventListener("change", e => {
-    estado.subgrupo = e.target.value;
-    sincronizarOpcoes(); persistir(); onChange();
-  });
-  document.getElementById("fStatus").addEventListener("change", e => {
-    estado.status = e.target.value;
-    sincronizarOpcoes(); persistir(); onChange();
-  });
-  document.getElementById("fCluster").addEventListener("change", e => {
-    estado.cluster = e.target.value;
-    sincronizarOpcoes(); persistir(); onChange();
-  });
+
   document.getElementById("btnClear").addEventListener("click", limpar);
+
+  document.addEventListener("click", () => fecharTodosMultiSelects());
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") fecharTodosMultiSelects();
+  });
 
   onChange();
 }
 
 /* ---------------- Filtros dinâmicos ---------------- */
 
+function passaFiltros(p, exceto = null) {
+  const q = estado.texto.trim().toLowerCase();
+  if (exceto !== "texto" && q) {
+    const hay = `${p.desc} ${p.descRed} ${p.seqProd}`.toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  if (exceto !== "categoria" && estado.categoria.length > 0 && !estado.categoria.includes(p.categoria)) return false;
+  if (exceto !== "grupo" && estado.grupo.length > 0 && !estado.grupo.includes(p.grupo)) return false;
+  if (exceto !== "subgrupo" && estado.subgrupo.length > 0 && !estado.subgrupo.includes(p.subgrupo)) return false;
+  if (exceto !== "status" && estado.status.length > 0 && !estado.status.includes(p.status)) return false;
+  if (exceto !== "estoque" && estado.estoque.length > 0 && !estado.estoque.includes(p.statusEstoque)) return false;
+
+  if (exceto !== "cluster" && estado.cluster.length > 0) {
+    const arr = getClustersAtuais(p.seqProd);
+    const temSem = estado.cluster.includes("SEM CLUSTER") && arr.length === 0;
+    const temAlgum = arr.some(c => estado.cluster.includes(c));
+    if (!temSem && !temAlgum) return false;
+  }
+  return true;
+}
+
 function produtosFiltrados(exceto) {
   const { produtos } = getEstado();
-  const q = estado.texto.trim().toLowerCase();
-
-  return produtos.filter(p => {
-    if (exceto !== "texto" && q) {
-      const hay = `${p.desc} ${p.descRed} ${p.seqProd}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    if (exceto !== "categoria" && estado.categoria && p.categoria !== estado.categoria) return false;
-    if (exceto !== "grupo" && estado.grupo && p.grupo !== estado.grupo) return false;
-    if (exceto !== "subgrupo" && estado.subgrupo && p.subgrupo !== estado.subgrupo) return false;
-    if (exceto !== "status" && estado.status !== "TODOS" && p.status !== estado.status) return false;
-
-    if (exceto !== "cluster" && estado.cluster !== "TODOS") {
-      const arr = getClustersAtuais(p.seqProd);
-      if (estado.cluster === "SEM CLUSTER") {
-        if (arr.length > 0) return false;
-      } else {
-        if (!arr.includes(estado.cluster)) return false;
-      }
-    }
-    return true;
-  });
+  return produtos.filter(p => passaFiltros(p, exceto));
 }
 
 function unicosOrdenados(valores) {
@@ -102,22 +272,28 @@ function unicosOrdenados(valores) {
 
 function sincronizarOpcoes() {
   const cats = unicosOrdenados(produtosFiltrados("categoria").map(p => p.categoria));
-  repopular("fCategoria", cats, "TODAS", "TODAS");
-  if (estado.categoria && !cats.includes(estado.categoria)) estado.categoria = "";
+  estado.categoria = estado.categoria.filter(v => cats.includes(v));
+  multiSelects.get("categoria")?.setOptions(cats);
 
   const grus = unicosOrdenados(produtosFiltrados("grupo").map(p => p.grupo));
-  repopular("fGrupo", grus, "TODOS", "TODOS");
-  if (estado.grupo && !grus.includes(estado.grupo)) estado.grupo = "";
+  estado.grupo = estado.grupo.filter(v => grus.includes(v));
+  multiSelects.get("grupo")?.setOptions(grus);
 
   const subs = unicosOrdenados(produtosFiltrados("subgrupo").map(p => p.subgrupo));
-  repopular("fSubgrupo", subs, "TODOS", "TODOS");
-  if (estado.subgrupo && !subs.includes(estado.subgrupo)) estado.subgrupo = "";
+  estado.subgrupo = estado.subgrupo.filter(v => subs.includes(v));
+  multiSelects.get("subgrupo")?.setOptions(subs);
 
   const statusDisponiveis = unicosOrdenados(
     produtosFiltrados("status").map(p => p.status).filter(s => OPCOES_STATUS.includes(s))
   );
-  repopular("fStatus", statusDisponiveis, "TODOS", "TODOS");
-  if (estado.status !== "TODOS" && !statusDisponiveis.includes(estado.status)) estado.status = "TODOS";
+  estado.status = estado.status.filter(v => statusDisponiveis.includes(v));
+  multiSelects.get("status")?.setOptions(statusDisponiveis);
+
+  const estoqueDisponiveis = OPCOES_ESTOQUE.filter(op =>
+    produtosFiltrados("estoque").some(p => p.statusEstoque === op)
+  );
+  estado.estoque = estado.estoque.filter(v => estoqueDisponiveis.includes(v));
+  multiSelects.get("estoque")?.setOptions(estoqueDisponiveis);
 
   const prodsSemClusterExceto = produtosFiltrados("cluster");
   const clustersPresentes = new Set();
@@ -129,63 +305,48 @@ function sincronizarOpcoes() {
   }
   const opcoesCluster = TIPOS_CLUSTER.filter(c => clustersPresentes.has(c));
   if (temSemCluster) opcoesCluster.push("SEM CLUSTER");
-  repopular("fCluster", opcoesCluster, "TODOS", "TODOS");
-  if (estado.cluster !== "TODOS" && !opcoesCluster.includes(estado.cluster)) estado.cluster = "TODOS";
-
-  document.getElementById("fCategoria").value = estado.categoria;
-  document.getElementById("fGrupo").value = estado.grupo;
-  document.getElementById("fSubgrupo").value = estado.subgrupo;
-  document.getElementById("fStatus").value = estado.status;
-  document.getElementById("fCluster").value = estado.cluster;
-}
-
-function repopular(id, valores, primeiroLabel, primeiroValor) {
-  const sel = document.getElementById(id);
-  if (!sel) return;
-  sel.innerHTML = "";
-  const primeira = document.createElement("option");
-  primeira.value = primeiroValor;
-  primeira.textContent = primeiroLabel;
-  sel.appendChild(primeira);
-  for (const v of valores) {
-    const o = document.createElement("option");
-    o.value = v;
-    o.textContent = v;
-    sel.appendChild(o);
-  }
+  estado.cluster = estado.cluster.filter(v => opcoesCluster.includes(v));
+  multiSelects.get("cluster")?.setOptions(opcoesCluster);
 }
 
 function repopularTodos() {
   const { categorias, grupos, subgrupos } = listasParaFiltro();
-  repopular("fCategoria", categorias, "TODAS", "TODAS");
-  repopular("fGrupo", grupos, "TODOS", "TODOS");
-  repopular("fSubgrupo", subgrupos, "TODOS", "TODOS");
-  repopular("fStatus", OPCOES_STATUS, "TODOS", "TODOS");
-  repopular("fCluster", [...TIPOS_CLUSTER, "SEM CLUSTER"], "TODOS", "TODOS");
+  multiSelects.get("categoria")?.setOptions(categorias);
+  multiSelects.get("grupo")?.setOptions(grupos);
+  multiSelects.get("subgrupo")?.setOptions(subgrupos);
+  multiSelects.get("status")?.setOptions(OPCOES_STATUS);
+  multiSelects.get("estoque")?.setOptions(OPCOES_ESTOQUE);
+  multiSelects.get("cluster")?.setOptions([...TIPOS_CLUSTER, "SEM CLUSTER"]);
 }
 
 function persistir() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(estado)); } catch (_) {}
 }
 
-export function getFiltros() { return { ...estado }; }
+export function getFiltros() {
+  return {
+    texto: estado.texto,
+    categoria: [...estado.categoria],
+    grupo: [...estado.grupo],
+    subgrupo: [...estado.subgrupo],
+    status: [...estado.status],
+    estoque: [...estado.estoque],
+    cluster: [...estado.cluster],
+  };
+}
 
 export function limpar() {
   estado.texto = "";
-  estado.categoria = "";
-  estado.grupo = "";
-  estado.subgrupo = "";
-  estado.status = "TODOS";
-  estado.cluster = "TODOS";
+  estado.categoria = [];
+  estado.grupo = [];
+  estado.subgrupo = [];
+  estado.status = [];
+  estado.estoque = [];
+  estado.cluster = [];
 
   document.getElementById("fSearch").value = "";
   repopularTodos();
-
-  document.getElementById("fCategoria").value = "";
-  document.getElementById("fGrupo").value = "";
-  document.getElementById("fSubgrupo").value = "";
-  document.getElementById("fStatus").value = "TODOS";
-  document.getElementById("fCluster").value = "TODOS";
+  for (const ms of multiSelects.values()) ms.syncChecked();
 
   persistir();
   onChange();
@@ -193,24 +354,22 @@ export function limpar() {
 
 /* ---------------- Helpers para "Aplicar em massa" ---------------- */
 
-// true se pelo menos um dos filtros (exceto "Buscar", que conta se não for vazio) está ativo
 export function temFiltroAtivo() {
   return (
     estado.texto.trim() !== "" ||
-    estado.categoria !== "" ||
-    estado.grupo !== "" ||
-    estado.subgrupo !== "" ||
-    estado.status !== "TODOS" ||
-    estado.cluster !== "TODOS"
+    estado.categoria.length > 0 ||
+    estado.grupo.length > 0 ||
+    estado.subgrupo.length > 0 ||
+    estado.status.length > 0 ||
+    estado.estoque.length > 0 ||
+    estado.cluster.length > 0
   );
 }
 
-// quantos produtos passam pelos filtros atuais
 export function contarFiltrados() {
   return produtosFiltrados(null).length;
 }
 
-// Lista dos produtos filtrados (com o objeto completo)
 export function listarFiltrados() {
   return produtosFiltrados(null);
 }
@@ -264,26 +423,5 @@ export function setClusterAtual(seq, cluster) {
 /* ---------------- Filtro efetivo para a tabela ---------------- */
 
 export function filtrar(produtos) {
-  const f = estado;
-  const q = f.texto.trim().toLowerCase();
-  return produtos.filter(p => {
-    if (q) {
-      const hay = `${p.desc} ${p.descRed} ${p.seqProd}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    if (f.categoria && p.categoria !== f.categoria) return false;
-    if (f.grupo && p.grupo !== f.grupo) return false;
-    if (f.subgrupo && p.subgrupo !== f.subgrupo) return false;
-    if (f.status !== "TODOS" && p.status !== f.status) return false;
-
-    if (f.cluster !== "TODOS") {
-      const arr = getClustersAtuais(p.seqProd);
-      if (f.cluster === "SEM CLUSTER") {
-        if (arr.length > 0) return false;
-      } else {
-        if (!arr.includes(f.cluster)) return false;
-      }
-    }
-    return true;
-  });
+  return produtos.filter(p => passaFiltros(p, null));
 }

@@ -156,36 +156,28 @@
           <input id="fSearch" type="search" placeholder="DESC, DESC RED ou SEQ PROD" autocomplete="off" />
         </div>
         <div class="field">
-          <label for="fCategoria">Categoria</label>
-          <select id="fCategoria"><option value="">TODAS</option></select>
+          <label for="fCategoriaBtn">Categoria</label>
+          <div id="fCategoria" class="ms"></div>
         </div>
         <div class="field">
-          <label for="fGrupo">Grupo</label>
-          <select id="fGrupo"><option value="">TODOS</option></select>
+          <label for="fGrupoBtn">Grupo</label>
+          <div id="fGrupo" class="ms"></div>
         </div>
         <div class="field">
-          <label for="fSubgrupo">Subgrupo</label>
-          <select id="fSubgrupo"><option value="">TODOS</option></select>
+          <label for="fSubgrupoBtn">Subgrupo</label>
+          <div id="fSubgrupo" class="ms"></div>
         </div>
         <div class="field">
-          <label for="fStatus">Status</label>
-          <select id="fStatus">
-            <option value="TODOS">TODOS</option>
-            <option value="COM VENDA">COM VENDA</option>
-            <option value="SEM VENDA">SEM VENDA</option>
-          </select>
+          <label for="fStatusBtn">Status</label>
+          <div id="fStatus" class="ms"></div>
         </div>
         <div class="field">
-          <label for="fCluster">Cluster</label>
-          <select id="fCluster">
-            <option value="TODOS">TODOS</option>
-            <option value="EMPORIO G">EMPORIO G</option>
-            <option value="EMPORIO M">EMPORIO M</option>
-            <option value="EMPORIO P">EMPORIO P</option>
-            <option value="MERCEARIA M">MERCEARIA M</option>
-            <option value="MERCEARIA P">MERCEARIA P</option>
-            <option value="SEM CLUSTER">SEM CLUSTER</option>
-          </select>
+          <label for="fEstoqueBtn">Estoque</label>
+          <div id="fEstoque" class="ms"></div>
+        </div>
+        <div class="field">
+          <label for="fClusterBtn">Cluster</label>
+          <div id="fCluster" class="ms"></div>
         </div>
         <div class="field field--actions">
           <button id="btnClear" type="button" class="btn btn--secondary">Limpar filtros</button>
@@ -218,6 +210,7 @@
               <th scope="col" data-sort="grupo" tabindex="0">GRUPO</th>
               <th scope="col" data-sort="subgrupo" tabindex="0">SUBGRUPO</th>
               <th scope="col" data-sort="status" tabindex="0">STATUS</th>
+              <th scope="col" data-sort="statusEstoque" tabindex="0">ESTOQUE</th>
               <th scope="col" data-sort="cluster" tabindex="0">CLUSTER</th>
               <th scope="col" id="thAction">AÇÃO</th>
             </tr>

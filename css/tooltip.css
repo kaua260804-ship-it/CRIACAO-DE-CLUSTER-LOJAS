@@ -60,3 +60,28 @@
   color: #c9d3e0;
   font-size: .8rem;
 }
+
+/* Resumo de totais no rodapé do tooltip (ex: Soma lojas + CDBR) */
+.tooltip__summary {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, .16);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: .78rem;
+}
+.tooltip__summary-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  color: #e2e8f0;
+}
+.tooltip__summary-row--cdbr {
+  color: #93c5fd;
+  font-weight: 600;
+}
+.tooltip__summary-row--total {
+  color: #ffffff;
+  font-weight: 700;
+}

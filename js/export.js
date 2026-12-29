@@ -13,6 +13,9 @@ export function exportarXLSX(produtos) {
     "SUBGRUPO 1": p.subgrupo1,
     "SUBGRUPO 2": p.subgrupo2,
     "STATUS": p.status,
+    "ESTOQUE": p.statusEstoque,
+    "ESTOQUE LOJAS": p.totalEstoqueLoja,
+    "ESTOQUE CDBR": p.estoqueCdbr,
     "CLUSTER": getClusterAtual(p.seqProd) || "Sem cluster",
   }));
 

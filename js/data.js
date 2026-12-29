@@ -35,6 +35,11 @@ function normalizarCluster(v) {
   return out.join(",");
 }
 
+function parseNum(v) {
+  if (typeof v === "number") return Number.isFinite(v) ? v : 0;
+  return Number(String(v ?? "0").trim().replace(",", ".")) || 0;
+}
+
 export async function carregarDados() {
   const res = await fetch(CAMINHO, { cache: "no-cache" });
   if (!res.ok) throw new Error(`Não foi possível carregar ${CAMINHO} (HTTP ${res.status})`);
@@ -45,11 +50,15 @@ export async function carregarDados() {
   const nomeTable = wb.SheetNames.find(n => /^TABLE$/i.test(n.trim()));
   const nomeVenda = wb.SheetNames.find(n => /^VENDA$/i.test(n.trim()));
   const nomeCluster = wb.SheetNames.find(n => /^CLUSTER$/i.test(n.trim()));
+  const nomeEstoqueLoja = wb.SheetNames.find(n => /^ESTOQUE\s*LOJA$/i.test(n.trim()));
+  const nomeEstoqueCdbr = wb.SheetNames.find(n => /^ESTOQUE\s*CDBR$/i.test(n.trim()));
 
   const baseRows = parseSheet(wb.Sheets[nomeBase], XLSX).map(normalizarCabecalho);
   const tableRows = nomeTable ? parseSheet(wb.Sheets[nomeTable], XLSX).map(normalizarCabecalho) : [];
   const vendaRows = nomeVenda ? parseSheet(wb.Sheets[nomeVenda], XLSX).map(normalizarCabecalho) : [];
   const clusterRows = nomeCluster ? parseSheet(wb.Sheets[nomeCluster], XLSX).map(normalizarCabecalho) : [];
+  const estoqueLojaRows = nomeEstoqueLoja ? parseSheet(wb.Sheets[nomeEstoqueLoja], XLSX).map(normalizarCabecalho) : [];
+  const estoqueCdbrRows = nomeEstoqueCdbr ? parseSheet(wb.Sheets[nomeEstoqueCdbr], XLSX).map(normalizarCabecalho) : [];
 
   // Mapa de clusters vindo da aba CLUSTER
   const clusterMap = new Map();
@@ -84,12 +93,40 @@ export async function carregarDados() {
     });
   }
 
+  // Agrupar estoque loja por Código Produto (apenas lojas com estoque > 0)
+  const estoqueLojaPorProduto = new Map();
+  for (const e of estoqueLojaRows) {
+    const cod = String(e["CÓDIGO PRODUTO"] ?? e["CODIGO PRODUTO"] ?? e["SEQ PROD"] ?? "").trim();
+    if (!cod) continue;
+    const qtd = parseNum(e["QUANTIDADE EM ESTOQUE"] ?? e["QTD"]);
+    if (qtd <= 0) continue;
+    const loja = String(e["EMPRESA"] || e["LOJA"] || "").trim();
+    if (!loja) continue;
+    if (!estoqueLojaPorProduto.has(cod)) estoqueLojaPorProduto.set(cod, []);
+    estoqueLojaPorProduto.get(cod).push({ loja, qtd });
+  }
+
+  // Agrupar estoque CDBR por Código Produto
+  const estoqueCdbrPorProduto = new Map();
+  for (const e of estoqueCdbrRows) {
+    const cod = String(e["CÓDIGO PRODUTO"] ?? e["CODIGO PRODUTO"] ?? e["SEQ PROD"] ?? "").trim();
+    if (!cod) continue;
+    const qtd = parseNum(e["QUANTIDADE EM ESTOQUE"] ?? e["QTD"]);
+    if (qtd <= 0) continue;
+    estoqueCdbrPorProduto.set(cod, (estoqueCdbrPorProduto.get(cod) || 0) + qtd);
+  }
+
   const produtos = [];
   const porSeq = new Map();
   for (const r of baseRows) {
     const seqProd = String(r["SEQ PROD"] ?? "").trim();
     if (!seqProd) continue;
     const vendas = vendasPorProduto.get(seqProd) || [];
+    const estoqueLoja = estoqueLojaPorProduto.get(seqProd) || [];
+    const estoqueCdbr = estoqueCdbrPorProduto.get(seqProd) || 0;
+    const totalEstoqueLoja = estoqueLoja.reduce((acc, item) => acc + item.qtd, 0);
+    const totalEstoque = totalEstoqueLoja + estoqueCdbr;
+    const statusEstoque = totalEstoque > 0 ? "COM ESTOQUE" : "SEM ESTOQUE";
     const produto = {
       seqFml: String(r["SEQ FML"] ?? "").trim(),
       seqProd,
@@ -104,6 +141,11 @@ export async function carregarDados() {
       subgrupo2: String(r["SUBGRUPO 2"] ?? "").trim(),
       status: String(r["STATUS"] ?? "").trim().toUpperCase(),
       vendas,
+      estoqueLoja,
+      estoqueCdbr,
+      totalEstoqueLoja,
+      totalEstoque,
+      statusEstoque,
       tipoPorLoja,
       cluster: clusterMap.get(seqProd) || "",
     };

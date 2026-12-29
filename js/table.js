@@ -3,12 +3,14 @@ import { filtrar, getClustersAtuais } from "./filters.js";
 const POR_PAGINA = 50;
 const ORDEM_TIPO = ["EMPORIO G", "EMPORIO M", "EMPORIO P", "MERCEARIA M", "MERCEARIA P"];
 const ORDEM_STATUS = { "COM VENDA": 0, "SEM VENDA": 1 };
+const ORDEM_ESTOQUE = { "COM ESTOQUE": 0, "SEM ESTOQUE": 1 };
 const ORDEM_KEY = "consultaClusters.ordem.v1";
 
 const CAMPOS_ORDENAVEIS = {
   seqProd: p => p.seqProd, desc: p => p.desc, embalagem: p => p.embalagem,
   categoria: p => p.categoria, grupo: p => p.grupo, subgrupo: p => p.subgrupo,
-  status: p => p.status, cluster: p => (getClustersAtuais(p.seqProd)[0] || ""),
+  status: p => p.status, statusEstoque: p => p.statusEstoque,
+  cluster: p => (getClustersAtuais(p.seqProd)[0] || ""),
 };
 
 let _produtos = [];
@@ -104,6 +106,11 @@ function aplicarOrdenacao() {
     if (campo === "status") {
       const ia = ORDEM_STATUS[String(va).toUpperCase()] ?? 99;
       const ib = ORDEM_STATUS[String(vb).toUpperCase()] ?? 99;
+      return (ia - ib) * dir;
+    }
+    if (campo === "statusEstoque") {
+      const ia = ORDEM_ESTOQUE[String(va).toUpperCase()] ?? 99;
+      const ib = ORDEM_ESTOQUE[String(vb).toUpperCase()] ?? 99;
       return (ia - ib) * dir;
     }
     if (campo === "seqProd") {
@@ -216,6 +223,7 @@ function clusterHtml(seq) {
 function linhaHtml(p) {
   const statusCls = p.status === "COM VENDA" ? "status--com" : "status--sem";
   const interativo = p.status === "COM VENDA" || p.status === "SEM VENDA";
+  const estoqueCls = p.statusEstoque === "COM ESTOQUE" ? "status--com" : "status--sem";
 
   const colCheckbox = _modoFL 
     ? `<td style="text-align:center;"><input type="checkbox" class="row-checkbox" data-seq="${escapeAttr(p.seqProd)}" ${_selecionados.has(p.seqProd) ? "checked" : ""}></td>`
@@ -237,8 +245,13 @@ function linhaHtml(p) {
       <td>${escapeHtml(p.grupo)}</td>
       <td>${escapeHtml(p.subgrupo)}</td>
       <td>
-        <span class="status ${statusCls}" tabindex="0" data-interactive="${interativo}" data-seq="${escapeAttr(p.seqProd)}">
+        <span class="status ${statusCls}" tabindex="0" data-interactive="${interativo}" data-tooltip-type="venda" data-seq="${escapeAttr(p.seqProd)}">
           ${escapeHtml(p.status || "—")}
+        </span>
+      </td>
+      <td>
+        <span class="status ${estoqueCls}" tabindex="0" data-interactive="true" data-tooltip-type="estoque" data-seq="${escapeAttr(p.seqProd)}">
+          ${escapeHtml(p.statusEstoque || "—")}
         </span>
       </td>
       <td class="cell-cluster">${clusterHtml(p.seqProd)}</td>
@@ -289,7 +302,7 @@ function onClickTabela(e) {
   }
 }
 
-// ---------- TOOLTIP COM QUANTIDADE VENDIDA ----------
+// ---------- TOOLTIP COM QUANTIDADE VENDIDA / ESTOQUE ----------
 function onHoverStatus(e) {
   const el = e.target.closest(".status");
   if (!el || el.dataset.interactive !== "true") return;
@@ -301,70 +314,100 @@ function onTouchStatus(e) {
   mostrarTooltipStatus(el);
 }
 
+function formatarQtd(n) {
+  const val = Number(n) || 0;
+  return Number.isInteger(val) ? String(val) : val.toFixed(2);
+}
+
+function agruparPorLoja(itens, tipoPorLoja) {
+  const porLoja = new Map();
+  for (const item of itens) {
+    const loja = item.loja;
+    if (!loja) continue;
+    if (!porLoja.has(loja)) {
+      porLoja.set(loja, {
+        tipo: tipoPorLoja.get(loja) || "",
+        qtdTotal: 0,
+      });
+    }
+    porLoja.get(loja).qtdTotal += Number(item.qtd) || 0;
+  }
+  return porLoja;
+}
+
+function renderizarBlocosPorTipo(porLoja) {
+  const grupos = new Map();
+  for (const [loja, info] of porLoja) {
+    const t = info.tipo || "SEM TIPO";
+    if (!grupos.has(t)) grupos.set(t, []);
+    grupos.get(t).push({ loja, qtdTotal: info.qtdTotal });
+  }
+
+  const tiposOrdenados = [...grupos.keys()].sort((a, b) => {
+    const ia = ORDEM_TIPO.indexOf(a), ib = ORDEM_TIPO.indexOf(b);
+    if (ia === -1 && ib === -1) return a.localeCompare(b, "pt-BR");
+    if (ia === -1) return 1;
+    if (ib === -1) return -1;
+    return ia - ib;
+  });
+
+  return tiposOrdenados.map(tipo => {
+    const lojas = grupos.get(tipo).slice().sort((a, b) => a.loja.localeCompare(b.loja, "pt-BR"));
+    const itens = lojas.map(l =>
+      `<li><span>${escapeHtml(l.loja)}</span> <span style="font-weight:600; color:#e2e8f0;">Qtd: ${formatarQtd(l.qtdTotal)}</span></li>`
+    ).join("");
+    return `<div class="tooltip__group">
+      <div class="tooltip__group-title">${escapeHtml(tipo)}</div>
+      <ul class="tooltip__list">${itens}</ul>
+    </div>`;
+  }).join("");
+}
+
 function mostrarTooltipStatus(el) {
   const seq = el.dataset.seq;
   const linha = _produtos.find(p => p.seqProd === seq) || _produtosBase.find(p => p.seqProd === seq);
   if (!linha) return;
-  
+
   const tt = document.getElementById("tooltip");
-  
-  if (linha.status === "SEM VENDA" || !linha.vendas.length) {
-    tt.innerHTML = `<div class="tooltip__title">Sem vendas registradas</div>`;
+  const tipoTooltip = el.dataset.tooltipType || "venda";
+
+  if (tipoTooltip === "estoque") {
+    if (linha.totalEstoque <= 0) {
+      tt.innerHTML = `<div class="tooltip__title">Sem estoque registrado</div>`;
+    } else {
+      const porLoja = agruparPorLoja(linha.estoqueLoja || [], linha.tipoPorLoja);
+      const blocos = porLoja.size > 0
+        ? renderizarBlocosPorTipo(porLoja)
+        : `<div class="tooltip__empty">Nenhuma loja com estoque</div>`;
+
+      tt.innerHTML = `
+        <div class="tooltip__title">Estoque em lojas (${porLoja.size})</div>
+        ${blocos}
+        <div class="tooltip__summary">
+          <div class="tooltip__summary-row">
+            <span>Soma Lojas</span>
+            <span>${formatarQtd(linha.totalEstoqueLoja)}</span>
+          </div>
+          <div class="tooltip__summary-row tooltip__summary-row--cdbr">
+            <span>ESTOQUE CDBR</span>
+            <span>${formatarQtd(linha.estoqueCdbr)}</span>
+          </div>
+          <div class="tooltip__summary-row tooltip__summary-row--total">
+            <span>Total Geral</span>
+            <span>${formatarQtd(linha.totalEstoque)}</span>
+          </div>
+        </div>`;
+    }
   } else {
-    // Objeto para agrupar: Loja -> { tipo: string, qtdTotal: number }
-    const porLoja = new Map(); 
-    
-    for (const v of linha.vendas) {
-      const loja = v.loja;
-      if (!loja) continue;
-      
-      if (!porLoja.has(loja)) {
-        porLoja.set(loja, { 
-          tipo: linha.tipoPorLoja.get(loja) || "", 
-          qtdTotal: 0 
-        });
-      }
-      // SOMA A QUANTIDADE DA VENDA
-      const item = porLoja.get(loja);
-      item.qtdTotal += Number(v.qtd) || 0;
+    if (linha.status === "SEM VENDA" || !linha.vendas.length) {
+      tt.innerHTML = `<div class="tooltip__title">Sem vendas registradas</div>`;
+    } else {
+      const porLoja = agruparPorLoja(linha.vendas, linha.tipoPorLoja);
+      const blocos = renderizarBlocosPorTipo(porLoja);
+      tt.innerHTML = `
+        <div class="tooltip__title">Lojas com venda (${porLoja.size})</div>
+        ${blocos}`;
     }
-
-    // Agrupa por TIPO
-    const grupos = new Map(); 
-    for (const [loja, info] of porLoja) {
-      const t = info.tipo || "SEM TIPO";
-      if (!grupos.has(t)) grupos.set(t, []);
-      grupos.get(t).push({ loja, qtdTotal: info.qtdTotal });
-    }
-
-    // Ordena os TIPOS
-    const tiposOrdenados = [...grupos.keys()].sort((a, b) => {
-      const ia = ORDEM_TIPO.indexOf(a), ib = ORDEM_TIPO.indexOf(b);
-      if (ia === -1 && ib === -1) return a.localeCompare(b, "pt-BR");
-      if (ia === -1) return 1; if (ib === -1) return -1;
-      return ia - ib;
-    });
-
-    // Monta o HTML com a Qtd
-    const blocos = tiposOrdenados.map(tipo => {
-      const lojas = grupos.get(tipo).slice().sort((a, b) => a.loja.localeCompare(b.loja, "pt-BR"));
-      
-      // Exibe a loja e a quantidade formatada (se for número inteiro, sem decimais, senão com 2 casas)
-      const itens = lojas.map(l => {
-        const qtdFmt = Number.isInteger(l.qtdTotal) ? l.qtdTotal : l.qtdTotal.toFixed(2);
-        return `<li><span>${escapeHtml(l.loja)}</span> <span style="font-weight:600; color:#e2e8f0;">Qtd: ${qtdFmt}</span></li>`;
-      }).join("");
-      
-      return `<div class="tooltip__group">
-        <div class="tooltip__group-title">${escapeHtml(tipo)}</div>
-        <ul class="tooltip__list">${itens}</ul>
-      </div>`;
-    }).join("");
-
-    const totalLojas = porLoja.size;
-    tt.innerHTML = `
-      <div class="tooltip__title">Lojas com venda (${totalLojas})</div>
-      ${blocos}`;
   }
 
   tt.hidden = false;
